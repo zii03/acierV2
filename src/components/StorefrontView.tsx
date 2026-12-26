@@ -32,7 +32,7 @@ const LUXURY_EASE = [0.22, 1, 0.36, 1] as const;
 interface StorefrontViewProps {
   products: Product[];
   shipping: ShippingSettings;
-  onPlaceOrder: (payload: Omit<Order, 'id' | 'ref' | 'creeLe'>) => Order;
+  onPlaceOrder: (payload: Omit<Order, 'id' | 'ref' | 'creeLe'>) => Promise<Order | null>;
   onOpenAdmin: () => void;
   onToast: (msg: string) => void;
 }

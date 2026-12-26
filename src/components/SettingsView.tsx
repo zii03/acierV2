@@ -1,26 +1,22 @@
 import { useState } from 'react';
-import { Download, RotateCcw, Home, Building2 } from 'lucide-react';
+import { Download, Home, Building2 } from 'lucide-react';
 import type { Order, ShippingSettings } from '../types/admin';
 import { exportOrdersToCsv, formatDA } from '../utils/format';
-import { ConfirmModal } from './ConfirmModal';
 
 interface SettingsViewProps {
   shipping: ShippingSettings;
   orders: Order[];
   onSaveShipping: (next: ShippingSettings) => void;
-  onResetDemoData: () => void;
 }
 
 export function SettingsView({
   shipping,
   orders,
   onSaveShipping,
-  onResetDemoData,
 }: SettingsViewProps) {
   const [domicile, setDomicile] = useState(shipping.domicile !== null ? String(shipping.domicile) : '');
   const [bureau, setBureau] = useState(shipping.bureau !== null ? String(shipping.bureau) : '');
   const [error, setError] = useState('');
-  const [resetOpen, setResetOpen] = useState(false);
 
   const parseFee = (val: string): number | null | 'invalid' => {
     const cleaned = val.replace(/\s+/g, '');
@@ -144,7 +140,7 @@ export function SettingsView({
             Données de la boutique
           </h2>
           <p className="mt-0.5 text-xs text-neutral-500 dark:text-neutral-400">
-            Les modifications effectuées ici sont sauvegardées automatiquement dans votre navigateur.
+            Les données sont enregistrées dans la base de données du serveur.
           </p>
         </div>
 
@@ -157,29 +153,9 @@ export function SettingsView({
             <Download className="w-3.5 h-3.5" />
             <span>Exporter toutes les commandes (CSV)</span>
           </button>
-          <button
-            type="button"
-            onClick={() => setResetOpen(true)}
-            className="inline-flex items-center gap-2 rounded-lg border border-rose-200 dark:border-rose-500/30 px-4 py-2 text-xs font-medium text-rose-700 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/30 transition-colors cursor-pointer"
-          >
-            <RotateCcw className="w-3.5 h-3.5" />
-            <span>Réinitialiser les données de démo</span>
-          </button>
         </div>
       </div>
 
-      <ConfirmModal
-        open={resetOpen}
-        title="Réinitialiser les données de démonstration ?"
-        description="Toutes les commandes, notes, modifications de catalogue et tarifs de livraison enregistrés localement seront remplacés par les données initiales ACIER."
-        confirmLabel="Réinitialiser"
-        destructive
-        onConfirm={() => {
-          onResetDemoData();
-          setResetOpen(false);
-        }}
-        onCancel={() => setResetOpen(false)}
-      />
     </div>
   );
 }

@@ -9,3 +9,9 @@ coverage/
 .aistudio/
 .vscode/
 .idea/
+
+server/config.php
+server/uploads/
+commandes/
+sauvegarde*.sql
+*.zip

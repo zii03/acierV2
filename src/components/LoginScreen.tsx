@@ -2,21 +2,22 @@ import { useState } from 'react';
 import { Lock, ArrowRight } from 'lucide-react';
 
 interface LoginScreenProps {
-  onLogin: () => void;
+  onLogin: (motDePasse: string) => Promise<string | null>;
 }
 
 export function LoginScreen({ onLogin }: LoginScreenProps) {
   const [password, setPassword] = useState('');
   const [error, setError] = useState('');
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!password.trim()) {
       setError('Veuillez saisir votre mot de passe.');
       return;
     }
     setError('');
-    onLogin();
+    const refus = await onLogin(password);
+    if (refus) setError(refus);
   };
 
   return (

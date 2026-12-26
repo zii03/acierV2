@@ -27,7 +27,18 @@ export default defineConfig(() => {
           }
         },
       },
+      {
+        name: 'copy-php-api',
+        apply: 'build',
+        closeBundle() {
+          fs.cpSync(path.resolve(__dirname, 'server/api'), path.resolve(__dirname, 'dist/api'), {
+            recursive: true,
+            filter: (src: string) => path.basename(src) !== 'config.php',
+          });
+        },
+      },
     ],
+    // Copie l'API PHP dans dist/api, sans jamais y mettre config.php.
     // Pre-bundle pre-installed React hook libraries at boot so lazy discovery
     // with HMR disabled cannot split React across mismatched .vite/deps hashes.
     optimizeDeps: {
@@ -40,6 +51,8 @@ export default defineConfig(() => {
       },
     },
     server: {
+      // En développement, l'API PHP tourne à part : php -S 127.0.0.1:8000 -t server
+      proxy: { '/api': 'http://127.0.0.1:8000' },
       // HMR is disabled in AI Studio via DISABLE_HMR env var.
       // Do not modify—file watching is disabled to prevent flickering during agent edits.
       hmr: process.env.DISABLE_HMR !== 'true',

@@ -10,12 +10,7 @@ import {
   type Product,
   type ShippingSettings,
 } from './types/admin';
-import {
-  THEME_KEY,
-  createInitialState,
-  loadAdminState,
-  saveAdminState,
-} from './data/seed';
+import { api, ApiError } from './utils/api';
 import { Sidebar } from './components/Sidebar';
 import { OverviewView } from './components/OverviewView';
 import { OrdersView } from './components/OrdersView';
@@ -34,8 +29,11 @@ const PAGE_TITLES: Record<AdminPage, string> = {
   reglages: 'Livraison',
 };
 
+const THEME_KEY = 'acier-theme';
+const VIDE: AdminStoreState = { orders: [], products: [], shipping: { domicile: null, bureau: null } };
+
 export default function App() {
-  const [state, setState] = useState<AdminStoreState>(() => loadAdminState());
+  const [state, setState] = useState<AdminStoreState>(VIDE);
   const [mode, setMode] = useState<'boutique' | 'admin'>(() =>
     window.location.hash === '#admin' ? 'admin' : 'boutique'
   );
@@ -46,7 +44,9 @@ export default function App() {
       return false;
     }
   });
-  const [authenticated, setAuthenticated] = useState(true);
+  // null = vérification en cours. L'accès est toujours décidé par le serveur.
+  const [authenticated, setAuthenticated] = useState<boolean | null>(null);
+  const [loaded, setLoaded] = useState(false);
   const [activePage, setActivePage] = useState<AdminPage>('accueil');
   const [period, setPeriod] = useState<PeriodDays>(30);
   const [ordersSearch, setOrdersSearch] = useState('');
@@ -54,10 +54,6 @@ export default function App() {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [slipOrder, setSlipOrder] = useState<Order | null>(null);
   const [toast, setToast] = useState<string | null>(null);
-
-  useEffect(() => {
-    saveAdminState(state);
-  }, [state]);
 
   useEffect(() => {
     const root = document.documentElement;
@@ -86,103 +82,131 @@ export default function App() {
     [state.orders]
   );
 
-  const handleUpdateOrderStatus = (orderId: number, nextStatus: OrderStatus) => {
-    let updated = false;
-    setState((prev) => ({
-      ...prev,
-      orders: prev.orders.map((o) => {
-        if (o.id !== orderId) return o;
-        const allowed = STATUS_TRANSITIONS[o.paiement]?.[o.statut] ?? [];
-        if (!allowed.includes(nextStatus)) return o;
-        updated = true;
-        return { ...o, statut: nextStatus };
-      }),
-    }));
-    if (updated) showToast(`Commande #${orderId} passée en « ${nextStatus} ».`);
+  const fail = (e: unknown) => {
+    if (e instanceof ApiError && e.statut === 401) {
+      setAuthenticated(false);
+      setLoaded(false);
+      setState(VIDE);
+    }
+    showToast(e instanceof Error ? e.message : 'Une erreur est survenue.');
   };
 
-  const handleBulkUpdateStatus = (orderIds: number[], nextStatus: OrderStatus) => {
-    let count = 0;
-    const idSet = new Set(orderIds);
-    setState((prev) => ({
-      ...prev,
-      orders: prev.orders.map((o) => {
-        if (!idSet.has(o.id)) return o;
-        const allowed = STATUS_TRANSITIONS[o.paiement]?.[o.statut] ?? [];
-        if (!allowed.includes(nextStatus)) return o;
-        count += 1;
-        return { ...o, statut: nextStatus };
-      }),
-    }));
-    const suffix = count < orderIds.length ? ' Les autres ne permettent pas ce changement.' : '';
-    showToast(`${count} commande(s) passée(s) en « ${nextStatus} ».${suffix}`);
-  };
+  const loadCatalogue = () =>
+    api.catalogue<{ produits: Product[]; frais: ShippingSettings }>()
+      .then((d) => setState({ orders: [], products: d.produits, shipping: { domicile: d.frais.domicile ?? null, bureau: d.frais.bureau ?? null } }))
+      .catch(fail);
 
-  const handleSaveNote = (orderId: number, note: string) => {
-    setState((prev) => ({
-      ...prev,
-      orders: prev.orders.map((o) => (o.id === orderId ? { ...o, note } : o)),
-    }));
-    showToast(note ? 'Note enregistrée.' : 'Note supprimée.');
-  };
-
-  const handleCreateOrder = (payload: Omit<Order, 'id' | 'ref' | 'creeLe'>): Order => {
-    const nextId = state.orders.reduce((max, o) => Math.max(max, o.id), 1000) + 1;
-    const newOrder: Order = {
-      ...payload,
-      id: nextId,
-      ref: `AC-${new Date().getFullYear()}-${String(nextId).padStart(6, '0')}`,
-      creeLe: new Date().toISOString(),
-    };
-    setState((prev) => ({
-      ...prev,
-      orders: [newOrder, ...prev.orders],
-    }));
-    showToast(`Nouvelle commande #${nextId} créée.`);
-    return newOrder;
-  };
-
-  const handleSaveProduct = (product: Omit<Product, 'id'> & { id?: number }) => {
+  const loadAdmin = async (auto = false) => {
+    const d = await api.etat<AdminStoreState>(auto);
     setState((prev) => {
-      if (product.id) {
-        return {
-          ...prev,
-          products: prev.products.map((p) =>
-            p.id === product.id ? { ...product, id: p.id } : p
-          ),
-        };
-      }
-      const nextId = prev.products.reduce((max, p) => Math.max(max, p.id), 199) + 1;
-      return {
-        ...prev,
-        products: [...prev.products, { ...product, id: nextId }],
-      };
+      const last = prev.orders[0]?.id ?? 0;
+      if (auto && last && (d.orders[0]?.id ?? 0) > last) showToast('🔔 Nouvelle commande');
+      return d;
     });
-    showToast('Montre enregistrée.');
+    setLoaded(true);
   };
 
-  const handleToggleProductVisibility = (productId: number) => {
-    setState((prev) => ({
-      ...prev,
-      products: prev.products.map((p) =>
-        p.id === productId ? { ...p, actif: !p.actif } : p
-      ),
-    }));
-    showToast('Visibilité modifiée.');
+  useEffect(() => {
+    if (mode === 'boutique') {
+      loadCatalogue();
+      return;
+    }
+    api.session()
+      .then(async (ok) => {
+        setAuthenticated(ok);
+        if (ok) await loadAdmin();
+      })
+      .catch((e) => { setAuthenticated(false); fail(e); });
+  }, [mode]);
+
+  useEffect(() => {
+    if (mode !== 'admin' || !authenticated) return;
+    const timer = window.setInterval(() => loadAdmin(true).catch(fail), 30000);
+    return () => window.clearInterval(timer);
+  }, [mode, authenticated]);
+
+  // Retour de la page de paiement : seul le serveur sait si la commande est payée.
+  useEffect(() => {
+    const back = new URLSearchParams(window.location.search).get('paiement');
+    if (!back) return;
+    showToast(back === 'retour' ? 'Paiement en cours de vérification.' : 'Paiement non abouti.');
+    window.history.replaceState(null, '', window.location.pathname);
+  }, []);
+
+  const handleLogin = async (mdp: string): Promise<string | null> => {
+    try {
+      await api.session();
+      await api.admin('entrer', { mdp });
+      await api.session();
+      await loadAdmin();
+      setAuthenticated(true);
+      return null;
+    } catch (e) {
+      return e instanceof Error ? e.message : 'Connexion impossible.';
+    }
   };
 
-  const handleSaveShipping = (shipping: ShippingSettings) => {
-    setState((prev) => ({ ...prev, shipping }));
-    showToast('Frais de livraison enregistrés.');
+  const handleLogout = async () => {
+    try {
+      await api.admin('sortir');
+    } catch (e) {
+      fail(e);
+      return;
+    }
+    setAuthenticated(false);
+    setLoaded(false);
+    setState(VIDE);
+    await api.session().catch(fail);
   };
 
-  const handleResetDemoData = () => {
-    const fresh = createInitialState();
-    setState(fresh);
-    setOrdersSearch('');
-    setOrdersStatusFilter('');
-    showToast('Données de démonstration réinitialisées.');
+  const run = async <T,>(action: string, body: unknown, message: (r: T) => string) => {
+    try {
+      const r = await api.admin<T>(action, body);
+      await loadAdmin();
+      showToast(message(r));
+    } catch (e) {
+      fail(e);
+    }
   };
+
+  const orderBody = (o: Omit<Order, 'id' | 'ref' | 'creeLe'>) => ({
+    items: Object.fromEntries(o.lignes.map((l) => [l.produitId, l.quantite])),
+    mode: o.mode, nom: o.nom, tel: o.tel, wilaya: o.wilaya, commune: o.commune,
+    paiement: o.paiement, note: o.note,
+  });
+
+  const handleUpdateOrderStatus = (orderId: number, nextStatus: OrderStatus) =>
+    run('statut', { ids: [orderId], statut: nextStatus }, () => `Commande #${orderId} passée en « ${nextStatus} ».`);
+
+  const handleBulkUpdateStatus = (orderIds: number[], nextStatus: OrderStatus) =>
+    run<{ modifiees: number }>('statut', { ids: orderIds, statut: nextStatus }, (r) =>
+      `${r.modifiees} commande(s) passée(s) en « ${nextStatus} ».` +
+      (r.modifiees < orderIds.length ? ' Les autres ne permettent pas ce changement.' : ''));
+
+  const handleSaveNote = (orderId: number, note: string) =>
+    run('note', { id: orderId, note }, () => (note ? 'Note enregistrée.' : 'Note supprimée.'));
+
+  // Commande du client : le serveur recalcule les prix et renvoie le numéro.
+  const handlePlaceOrder = async (payload: Omit<Order, 'id' | 'ref' | 'creeLe'>): Promise<Order | null> => {
+    const r = await api.commander<{ id: number; ref: string; total: number | null; url?: string }>(payload.paiement, orderBody(payload));
+    if (r.url) {
+      window.location.assign(r.url);
+      return null;
+    }
+    return { ...payload, id: r.id, ref: r.ref, total: r.total, creeLe: new Date().toISOString() };
+  };
+
+  const handleCreateOrder = (payload: Omit<Order, 'id' | 'ref' | 'creeLe'>) =>
+    run<{ id: number }>('commande', orderBody(payload), (r) => `Nouvelle commande #${r.id} créée.`);
+
+  const handleSaveProduct = (product: Omit<Product, 'id'> & { id?: number }) =>
+    run('produit', product, () => 'Montre enregistrée.');
+
+  const handleToggleProductVisibility = (productId: number) =>
+    run('visible', { id: productId }, () => 'Visibilité modifiée.');
+
+  const handleSaveShipping = (shipping: ShippingSettings) =>
+    run('livraison', shipping, () => 'Frais de livraison enregistrés.');
 
   const handleJumpToOrders = (opts: { statut?: string; q?: string }) => {
     setOrdersStatusFilter(opts.statut ?? '');
@@ -208,12 +232,14 @@ export default function App() {
         <StorefrontView
           products={state.products}
           shipping={state.shipping}
-          onPlaceOrder={handleCreateOrder}
+          onPlaceOrder={handlePlaceOrder}
           onOpenAdmin={openAdmin}
           onToast={showToast}
         />
+      ) : authenticated === null || (authenticated && !loaded) ? (
+        <div className="flex min-h-screen items-center justify-center bg-[#0b0d11] text-sm text-neutral-400">Chargement…</div>
       ) : !authenticated ? (
-        <LoginScreen onLogin={() => setAuthenticated(true)} />
+        <LoginScreen onLogin={handleLogin} />
       ) : (
         <div className="flex min-h-screen bg-[var(--canvas)] text-[var(--ink)]">
           <Sidebar
@@ -223,7 +249,7 @@ export default function App() {
             darkMode={darkMode}
             onToggleTheme={() => setDarkMode((d) => !d)}
             onOpenStorefront={openStorefront}
-            onLogout={() => setAuthenticated(false)}
+            onLogout={handleLogout}
             mobileOpen={mobileMenuOpen}
             onCloseMobile={() => setMobileMenuOpen(false)}
           />
@@ -315,7 +341,6 @@ export default function App() {
                   shipping={state.shipping}
                   orders={state.orders}
                   onSaveShipping={handleSaveShipping}
-                  onResetDemoData={handleResetDemoData}
                 />
               )}
             </main>

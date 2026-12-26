@@ -22,7 +22,8 @@ import type {
   ShippingSettings,
 } from '../types/admin';
 import { GEO } from '../data/geo';
-import { buildWhatsappUrl, computeOrderTotal, formatDA } from '../utils/format';
+import { computeOrderTotal, formatDA } from '../utils/format';
+import { WHATSAPP } from '../config';
 import { WatchImage } from './WatchImage';
 
 export interface CartEntry {
@@ -222,7 +223,7 @@ interface CartCheckoutDrawerProps {
   onUpdateQty: (productId: number, delta: number) => void;
   onRemoveItem: (productId: number) => void;
   onClearCart: () => void;
-  onPlaceOrder: (payload: Omit<Order, 'id' | 'ref' | 'creeLe'>) => Order;
+  onPlaceOrder: (payload: Omit<Order, 'id' | 'ref' | 'creeLe'>) => Promise<Order | null>;
 }
 
 export function CartCheckoutDrawer({
@@ -244,6 +245,7 @@ export function CartCheckoutDrawer({
   const [wilayaCode, setWilayaCode] = useState(16); // Alger
   const [commune, setCommune] = useState('Hydra');
   const [error, setError] = useState('');
+  const [sending, setSending] = useState(false);
   const [confirmedOrder, setConfirmedOrder] = useState<Order | null>(null);
 
   useEffect(() => {
@@ -294,7 +296,7 @@ export function CartCheckoutDrawer({
     [wilayaCode]
   );
 
-  const handleSubmitOrder = (e: React.FormEvent) => {
+  const handleSubmitOrder = async (e: React.FormEvent) => {
     e.preventDefault();
     const cleanNom = nom.trim();
     const cleanTel = tel.trim().replace(/\s+/g, '');
@@ -319,7 +321,12 @@ export function CartCheckoutDrawer({
     }));
 
     const initialStatus: OrderStatus = payment === 'edahabia' ? 'en attente' : 'à confirmer';
-    const created = onPlaceOrder({
+    if (sending) return;
+    setSending(true);
+    setError('');
+    let created: Order | null;
+    try {
+      created = await onPlaceOrder({
       statut: initialStatus,
       paiement: payment,
       mode,
@@ -329,8 +336,16 @@ export function CartCheckoutDrawer({
       commune: commune || selectedWilaya[2][0] || selectedWilaya[1],
       total,
       lignes,
-      note: 'Commande passée depuis la boutique en ligne. Frais selon la société de livraison.',
-    });
+      note: '',
+      });
+    } catch (err) {
+      // La commande n'est pas perdue en silence : le panier reste et le client est prévenu.
+      setError(err instanceof Error ? err.message : 'Commande non enregistrée, réessayez.');
+      setSending(false);
+      return;
+    }
+    if (!created) return; // redirection vers la page de paiement
+    setSending(false);
 
     setConfirmedOrder(created);
     onClearCart();
@@ -672,11 +687,11 @@ export function CartCheckoutDrawer({
 
                   <div className="mt-6 w-full space-y-2.5">
                     <a
-                      href={buildWhatsappUrl(
-                        '0550000000',
-                        confirmedOrder.id,
-                        confirmedOrder.nom
-                      )}
+                      href={`https://wa.me/${WHATSAPP}?text=${encodeURIComponent(
+                        `Bonjour, je confirme ma commande #${confirmedOrder.id} :\n` +
+                          confirmedOrder.lignes.map((l) => `- ${l.quantite} × ${l.nom}`).join('\n') +
+                          `\nTotal montres : ${formatDA(confirmedOrder.total)}\n${confirmedOrder.nom}, ${confirmedOrder.commune}, ${confirmedOrder.wilaya}`
+                      )}`}
                       target="_blank"
                       rel="noopener noreferrer"
                       className="flex w-full items-center justify-center gap-2 bg-[#0b0d11] px-5 py-3 text-xs font-semibold text-white hover:bg-[#1e222b]"
@@ -739,9 +754,10 @@ export function CartCheckoutDrawer({
                   <button
                     type="submit"
                     form="acier-checkout-form"
+                    disabled={sending}
                     className="flex w-full items-center justify-center gap-2 bg-[#0b0d11] px-6 py-3.5 text-sm font-semibold text-white transition-colors hover:bg-[#1e222b] cursor-pointer"
                   >
-                    <span>Confirmer la commande</span>
+                    <span>{sending ? 'Envoi…' : 'Confirmer la commande'}</span>
                     <ArrowRight className="h-4 w-4 text-[#d8a657]" />
                   </button>
                 )}

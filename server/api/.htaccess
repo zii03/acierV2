@@ -1,0 +1,3 @@
+<FilesMatch "^(config|config\.exemple|commun|motdepasse)\.php$">
+  Require all denied
+</FilesMatch>
